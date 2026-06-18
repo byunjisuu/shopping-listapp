@@ -72,6 +72,11 @@
       background: #5a67d8;
     }
 
+    .input-row button:disabled {
+      background: #a0aec0;
+      cursor: not-allowed;
+    }
+
     .stats {
       font-size: 0.85rem;
       color: #718096;
@@ -161,6 +166,13 @@
       border-color: #fc8181;
       color: #fc8181;
     }
+
+    .error-msg {
+      color: #fc8181;
+      font-size: 0.85rem;
+      margin-bottom: 12px;
+      display: none;
+    }
   </style>
 </head>
 <body>
@@ -172,6 +184,7 @@
       <button id="add-btn">추가</button>
     </div>
 
+    <div class="error-msg" id="error-msg"></div>
     <div class="stats" id="stats" aria-live="polite"></div>
 
     <ul class="list" id="list" aria-label="쇼핑 리스트"></ul>
@@ -183,23 +196,34 @@
     </button>
   </div>
 
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
   <script>
-    let items = JSON.parse(localStorage.getItem('shopping-list') || '[]');
+    const SUPABASE_URL = 'https://cllbxgdfuhsdecvtdcjl.supabase.co';
+    const SUPABASE_KEY = 'sb_publishable_OYI8XsPiOtvCGniPDWup2Q_aucodj6f';
+    const db = window.supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
 
-    const input = document.getElementById('item-input');
-    const listEl = document.getElementById('list');
+    let items = [];
+
+    const input   = document.getElementById('item-input');
+    const addBtn  = document.getElementById('add-btn');
+    const listEl  = document.getElementById('list');
     const emptyEl = document.getElementById('empty');
     const statsEl = document.getElementById('stats');
     const clearBtn = document.getElementById('clear-btn');
+    const errorEl = document.getElementById('error-msg');
 
-    input.addEventListener('keydown', e => {
-      if (e.key === 'Enter') addItem();
-    });
-    document.getElementById('add-btn').addEventListener('click', addItem);
+    input.addEventListener('keydown', e => { if (e.key === 'Enter') addItem(); });
+    addBtn.addEventListener('click', addItem);
     clearBtn.addEventListener('click', clearChecked);
 
-    function save() {
-      localStorage.setItem('shopping-list', JSON.stringify(items));
+    function showError(msg) {
+      errorEl.textContent = msg;
+      errorEl.style.display = 'block';
+      setTimeout(() => { errorEl.style.display = 'none'; }, 3000);
+    }
+
+    function setLoading(on) {
+      addBtn.disabled = on;
     }
 
     function render() {
@@ -218,14 +242,14 @@
       statsEl.textContent = `총 ${items.length}개 · 완료 ${checked}개`;
       clearBtn.style.display = checked > 0 ? 'block' : 'none';
 
-      items.forEach((item, idx) => {
+      items.forEach(item => {
         const li = document.createElement('li');
 
         const cb = document.createElement('input');
         cb.type = 'checkbox';
         cb.checked = item.done;
         cb.setAttribute('aria-label', `${item.text} 완료 체크`);
-        cb.addEventListener('change', () => toggle(idx));
+        cb.addEventListener('change', () => toggle(item.id, item.done));
 
         const span = document.createElement('span');
         span.className = 'item-text' + (item.done ? ' checked' : '');
@@ -235,7 +259,7 @@
         del.className = 'delete-btn';
         del.textContent = '✕';
         del.setAttribute('aria-label', `${item.text} 삭제`);
-        del.addEventListener('click', () => remove(idx));
+        del.addEventListener('click', () => remove(item.id));
 
         li.appendChild(cb);
         li.appendChild(span);
@@ -244,34 +268,66 @@
       });
     }
 
-    function addItem() {
+    async function loadItems() {
+      const { data, error } = await db
+        .from('shopping_items')
+        .select('*')
+        .order('created_at', { ascending: false });
+      if (error) { showError('목록을 불러오지 못했어요.'); return; }
+      items = data;
+      render();
+    }
+
+    async function addItem() {
       const text = input.value.trim();
       if (!text) return;
-      items.unshift({ text, done: false });
+      setLoading(true);
+      const { data, error } = await db
+        .from('shopping_items')
+        .insert({ text, done: false })
+        .select()
+        .single();
+      setLoading(false);
+      if (error) { showError('추가에 실패했어요.'); return; }
+      items.unshift(data);
       input.value = '';
-      save();
       render();
     }
 
-    function toggle(idx) {
-      items[idx].done = !items[idx].done;
-      save();
+    async function toggle(id, currentDone) {
+      const { error } = await db
+        .from('shopping_items')
+        .update({ done: !currentDone })
+        .eq('id', id);
+      if (error) { showError('업데이트에 실패했어요.'); return; }
+      const item = items.find(i => i.id === id);
+      if (item) item.done = !currentDone;
       render();
     }
 
-    function remove(idx) {
-      items.splice(idx, 1);
-      save();
+    async function remove(id) {
+      const { error } = await db
+        .from('shopping_items')
+        .delete()
+        .eq('id', id);
+      if (error) { showError('삭제에 실패했어요.'); return; }
+      items = items.filter(i => i.id !== id);
       render();
     }
 
-    function clearChecked() {
+    async function clearChecked() {
+      const checkedIds = items.filter(i => i.done).map(i => i.id);
+      if (checkedIds.length === 0) return;
+      const { error } = await db
+        .from('shopping_items')
+        .delete()
+        .in('id', checkedIds);
+      if (error) { showError('삭제에 실패했어요.'); return; }
       items = items.filter(i => !i.done);
-      save();
       render();
     }
 
-    render();
+    loadItems();
   </script>
 </body>
 </html>
